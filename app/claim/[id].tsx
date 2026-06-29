@@ -62,7 +62,7 @@ export default function ClaimDetailScreen() {
             <Text style={styles.expenseTypeText}>{claim.expenseType}</Text>
           </View>
           <View style={styles.amountCol}>
-            <Text style={styles.amountText}>${claim.amount.toFixed(2)}</Text>
+            <Text style={styles.amountText}>₹{claim.amount.toFixed(2)}</Text>
             <View style={[styles.statusBadge, { backgroundColor: badge.bg }]}>
               <Text style={[styles.statusText, { color: badge.text }]}>{claim.status}</Text>
             </View>

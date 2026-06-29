@@ -113,7 +113,7 @@ export default function DashboardScreen() {
                 <Text style={styles.claimMeta}>{claim.employeeName} | Date: {claim.claimDate}</Text>
               </View>
               <View style={styles.claimRight}>
-                <Text style={styles.claimAmount}>${claim.amount.toFixed(2)}</Text>
+                <Text style={styles.claimAmount}>₹{claim.amount.toFixed(2)}</Text>
                 <View style={[styles.statusBadge, { backgroundColor: badge.bg }]}>
                   <Text style={[styles.statusText, { color: badge.text }]}>{claim.status}</Text>
                 </View>

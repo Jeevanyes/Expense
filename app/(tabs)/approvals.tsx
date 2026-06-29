@@ -22,21 +22,13 @@ export default function ApprovalsScreen() {
   // Filter for Manager view (shows Submitted claims)
   const pendingClaims = filterClaims('manager', searchQuery);
 
-  const handleApprove = (id: string) => {
-    Alert.alert(
-      'Approve Claim',
-      `Are you sure you want to approve claim ${id}?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { 
-          text: 'Approve', 
-          onPress: () => {
-            approveClaim(id);
-            Alert.alert('Success', `Claim ${id} has been approved and routed to Finance.`);
-          } 
-        }
-      ]
-    );
+  const handleApprove = async (id: string) => {
+    const result = await approveClaim(id);
+    if (!result.success) {
+      Alert.alert('Error', result.error || 'Failed to approve claim.');
+    } else {
+      Alert.alert('Success', `Claim ${id} has been approved and routed to Finance.`);
+    }
   };
 
   const handleOpenRejectModal = (id: string) => {
@@ -45,9 +37,9 @@ export default function ApprovalsScreen() {
     setRejectModalVisible(true);
   };
 
-  const handleConfirmReject = () => {
+  const handleConfirmReject = async () => {
     // BR-010: Mandatory rejection remarks
-    const result = rejectClaim(selectedClaimId, rejectionRemarks);
+    const result = await rejectClaim(selectedClaimId, rejectionRemarks);
     if (!result.success) {
       Alert.alert('Validation Error', result.error || 'Rejection remarks are mandatory.');
       return;
@@ -72,7 +64,7 @@ export default function ApprovalsScreen() {
     <View style={styles.container}>
       <View style={styles.topSection}>
         <Text style={styles.pageTitle}>Manager Approvals</Text>
-        <Text style={styles.pageSubtitle}>Review and process pending employee claims (Amount ≥ $100)</Text>
+        <Text style={styles.pageSubtitle}>Review and process pending employee claims (Amount ≥ ₹100)</Text>
         
         {/* Search Bar */}
         <View style={styles.searchContainer}>
@@ -112,7 +104,7 @@ export default function ApprovalsScreen() {
                     <Text style={styles.claimId}>{claim.id}</Text>
                     <Text style={styles.employeeName}>{claim.employeeName} ({claim.designation})</Text>
                   </View>
-                  <Text style={styles.amount}>${claim.amount.toFixed(2)}</Text>
+                  <Text style={styles.amount}>₹{claim.amount.toFixed(2)}</Text>
                 </View>
 
                 <View style={styles.justificationBox}>

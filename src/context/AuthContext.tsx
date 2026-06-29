@@ -1,10 +1,16 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useState, useEffect } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { UserRole, EmployeeProfile } from '../types';
 
 interface AuthContextType {
-  activeRole: UserRole;
-  setActiveRole: (role: UserRole) => void;
-  currentUser: EmployeeProfile;
+  activeRole: UserRole | null;
+  currentUser: EmployeeProfile | null;
+  isAuthenticated: boolean;
+  isInitializing: boolean;
+  login: (employeeId: string, role: UserRole) => boolean;
+  logout: () => void;
+  setActiveRole: (role: UserRole | null) => void;
+  validEmployeeIds: string[];
 }
 
 const PROFILES: Record<UserRole, EmployeeProfile> = {
@@ -29,31 +35,41 @@ const PROFILES: Record<UserRole, EmployeeProfile> = {
     designation: 'Financial Claims Analyst',
     role: 'finance',
   },
-  admin: {
-    employeeId: 'ADM-8801',
-    employeeName: 'Alex Wong',
-    department: 'IT Systems & Integration',
-    designation: 'SAP System Administrator',
-    role: 'admin',
-  },
-  audit: {
-    employeeId: 'AUD-5521',
-    employeeName: 'Emma Watson',
-    department: 'Compliance & Governance',
-    designation: 'Senior Internal Auditor',
-    role: 'audit',
-  },
 };
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [activeRole, setActiveRole] = useState<UserRole>('employee');
+  const [activeRole, setActiveRole] = useState<UserRole | null>(null);
+  const [isInitializing, setIsInitializing] = useState(true);
 
-  const currentUser = PROFILES[activeRole];
+  const currentUser = activeRole ? PROFILES[activeRole] : null;
+  const isAuthenticated = !!activeRole;
+
+  const validEmployeeIds = Object.values(PROFILES).map(p => p.employeeId);
+
+  useEffect(() => {
+    // Always start logged out for testing
+    setIsInitializing(false);
+  }, []);
+
+  const login = (employeeId: string, role: UserRole): boolean => {
+    setActiveRole(role);
+    if (PROFILES[role]) {
+      PROFILES[role].employeeId = employeeId;
+      // Save session securely
+      AsyncStorage.setItem('user_session', JSON.stringify({ role, employeeId })).catch(console.error);
+    }
+    return true;
+  };
+
+  const logout = () => {
+    setActiveRole(null);
+    AsyncStorage.removeItem('user_session').catch(console.error);
+  };
 
   return (
-    <AuthContext.Provider value={{ activeRole, setActiveRole, currentUser }}>
+    <AuthContext.Provider value={{ activeRole, currentUser, isAuthenticated, isInitializing, login, logout, setActiveRole, validEmployeeIds }}>
       {children}
     </AuthContext.Provider>
   );

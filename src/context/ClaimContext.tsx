@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useMemo } from 'react';
+import React, { createContext, useContext, useState, useMemo, useEffect } from 'react';
 import { ExpenseClaim, ClaimStatus, WorkflowEvent, SAPError, ClaimKPIs, Attachment } from '../types';
 import { useAuth } from './AuthContext';
 
@@ -9,7 +9,7 @@ interface ClaimContextType {
   autoApprovalThreshold: number;
   policyLimit: number;
   // Claim Actions
-  addClaim: (claimData: Omit<ExpenseClaim, 'id' | 'status' | 'workflowHistory'>, isDraft: boolean, ignoreDuplicateWarn?: boolean) => { success: boolean; warning?: string; claimId?: string };
+  addClaim: (claimData: Omit<ExpenseClaim, 'id' | 'status' | 'workflowHistory'>, isDraft: boolean, ignoreDuplicateWarn?: boolean) => Promise<{ success: boolean; warning?: string; claimId?: string }>;
   updateDraft: (id: string, claimData: Partial<ExpenseClaim>, isDraft: boolean) => { success: boolean; warning?: string };
   deleteClaim: (id: string) => void;
   // Manager Actions
@@ -24,136 +24,13 @@ interface ClaimContextType {
   // Getters & Filters
   getClaimById: (id: string) => ExpenseClaim | undefined;
   filterClaims: (roleFilter?: 'employee' | 'manager' | 'finance', search?: string, expenseType?: string, status?: string) => ExpenseClaim[];
+  fetchClaims: () => Promise<void>;
+  expenseTypes: any[];
+  fetchExpenseTypes: () => Promise<void>;
 }
 
-// Pre-seeded initial mock data mimicking an SAP Fiori backend
-const INITIAL_CLAIMS: ExpenseClaim[] = [
-  {
-    id: 'CLM-1001',
-    employeeId: 'EMP-9021',
-    employeeName: 'John Doe',
-    department: 'Sales & Marketing',
-    designation: 'Senior Sales Representative',
-    claimDate: '2026-06-15',
-    expenseType: 'Travel & Accommodation',
-    amount: 850.00,
-    costCenter: 'CC-SALES-US',
-    justification: 'Flight and hotel for annual client summit in Chicago.',
-    attachments: [{ id: 'att-1', name: 'flight_receipt.pdf', uri: 'https://sample-videos.com/pdf/Sample-pdf-5mb.pdf', size: 1024000 }],
-    status: 'Paid',
-    workflowHistory: [
-      { step: 'Submission', actor: 'John Doe (Employee)', timestamp: '2026-06-15 09:30', outcome: 'Submitted', remarks: 'Submitted with flight receipt.' },
-      { step: 'Manager Review', actor: 'Sarah Connor (Manager)', timestamp: '2026-06-15 14:15', outcome: 'Approved', remarks: 'Approved travel expense.' },
-      { step: 'Finance Review', actor: 'Robert Miller (Finance)', timestamp: '2026-06-16 10:20', outcome: 'Validated', remarks: 'Passed SAP financial compliance check.' },
-      { step: 'Payment Processing', actor: 'Robert Miller (Finance)', timestamp: '2026-06-17 12:00', outcome: 'Paid', remarks: 'Payment released via automated ACH transfer.' },
-    ],
-  },
-  {
-    id: 'CLM-1002',
-    employeeId: 'EMP-9021',
-    employeeName: 'John Doe',
-    department: 'Sales & Marketing',
-    designation: 'Senior Sales Representative',
-    claimDate: '2026-06-18',
-    expenseType: 'Client Entertainment',
-    amount: 1250.00,
-    costCenter: 'CC-SALES-US',
-    justification: 'Dinner with executive leadership of Acme Corp to close Q3 contract.',
-    attachments: [{ id: 'att-2', name: 'steakhouse_bill.pdf', uri: 'https://sample-videos.com/pdf/Sample-pdf-5mb.pdf', size: 512000 }],
-    status: 'Submitted',
-    workflowHistory: [
-      { step: 'Submission', actor: 'John Doe (Employee)', timestamp: '2026-06-18 21:10', outcome: 'Submitted', remarks: 'Policy limit exceeded warning acknowledged.' },
-    ],
-  },
-  {
-    id: 'CLM-1003',
-    employeeId: 'EMP-9021',
-    employeeName: 'John Doe',
-    department: 'Sales & Marketing',
-    designation: 'Senior Sales Representative',
-    claimDate: '2026-06-20',
-    expenseType: 'Office Supplies',
-    amount: 45.50,
-    costCenter: 'CC-SALES-US',
-    justification: 'Replacement wireless mouse and presenter remote for client pitches.',
-    attachments: [{ id: 'att-3', name: 'bestbuy_receipt.pdf', uri: 'https://sample-videos.com/pdf/Sample-pdf-5mb.pdf', size: 128000 }],
-    status: 'Approved',
-    workflowHistory: [
-      { step: 'Submission', actor: 'John Doe (Employee)', timestamp: '2026-06-20 11:05', outcome: 'Auto-Approved', remarks: 'Claim amount below $100 threshold. Auto-approved by system.' },
-    ],
-  },
-  {
-    id: 'CLM-1004',
-    employeeId: 'EMP-8012',
-    employeeName: 'Jane Smith',
-    department: 'Sales & Marketing',
-    designation: 'Account Executive',
-    claimDate: '2026-06-21',
-    expenseType: 'Software Subscriptions',
-    amount: 350.00,
-    costCenter: 'CC-SALES-US',
-    justification: 'Annual license renewal for lead generation tooling.',
-    attachments: [{ id: 'att-4', name: 'saas_invoice.pdf', uri: 'https://sample-videos.com/pdf/Sample-pdf-5mb.pdf', size: 450000 }],
-    status: 'Submitted',
-    workflowHistory: [
-      { step: 'Submission', actor: 'Jane Smith (Employee)', timestamp: '2026-06-21 08:45', outcome: 'Submitted', remarks: 'Standard submission.' },
-    ],
-  },
-  {
-    id: 'CLM-1005',
-    employeeId: 'EMP-7719',
-    employeeName: 'Michael Chang',
-    department: 'Engineering',
-    designation: 'Staff Engineer',
-    claimDate: '2026-06-22',
-    expenseType: 'Hardware Reimbursement',
-    amount: 1450.00,
-    costCenter: 'CC-ENG-GLOBAL',
-    justification: 'External 4K Monitor and ergonomic chair for home office setup.',
-    attachments: [{ id: 'att-5', name: 'ergo_invoice.pdf', uri: 'https://sample-videos.com/pdf/Sample-pdf-5mb.pdf', size: 890000 }],
-    status: 'Pending Release',
-    workflowHistory: [
-      { step: 'Submission', actor: 'Michael Chang (Employee)', timestamp: '2026-06-22 10:00', outcome: 'Submitted', remarks: 'Attached hardware approval form.' },
-      { step: 'Manager Review', actor: 'David Ross (Manager)', timestamp: '2026-06-22 16:30', outcome: 'Approved', remarks: 'Approved per remote work policy.' },
-      { step: 'Finance Review', actor: 'Robert Miller (Finance)', timestamp: '2026-06-23 09:15', outcome: 'Validated', remarks: 'Financial checks passed. Ready for payment release.' },
-    ],
-  },
-  {
-    id: 'CLM-1006',
-    employeeId: 'EMP-9021',
-    employeeName: 'John Doe',
-    department: 'Sales & Marketing',
-    designation: 'Senior Sales Representative',
-    claimDate: '2026-06-24',
-    expenseType: 'Meals & Per Diem',
-    amount: 120.00,
-    costCenter: 'CC-SALES-US',
-    justification: 'Team lunch during regional quarterly review.',
-    attachments: [],
-    status: 'Draft',
-    workflowHistory: [
-      { step: 'Draft Created', actor: 'John Doe (Employee)', timestamp: '2026-06-24 13:00', outcome: 'Draft', remarks: 'Saved as draft. Awaiting receipt attachment.' },
-    ],
-  },
-  {
-    id: 'CLM-1007',
-    employeeId: 'EMP-9021',
-    employeeName: 'John Doe',
-    department: 'Sales & Marketing',
-    designation: 'Senior Sales Representative',
-    claimDate: '2026-06-22',
-    expenseType: 'Client Entertainment',
-    amount: 450.00,
-    costCenter: 'CC-SALES-US',
-    justification: 'Golf outing with prospective clients.',
-    attachments: [{ id: 'att-7', name: 'club_receipt.pdf', uri: 'https://sample-videos.com/pdf/Sample-pdf-5mb.pdf', size: 300000 }],
-    status: 'Rejected',
-    workflowHistory: [
-      { step: 'Submission', actor: 'John Doe (Employee)', timestamp: '2026-06-22 14:00', outcome: 'Submitted', remarks: 'Submitted receipt.' },
-      { step: 'Manager Review', actor: 'Sarah Connor (Manager)', timestamp: '2026-06-23 11:30', outcome: 'Rejected', remarks: 'Client golf outings require pre-approval from VP of Sales per updated Q2 guidelines.' },
-    ],
-  }
-];
+// Initial mock data removed as per user request to only see real data
+const INITIAL_CLAIMS: ExpenseClaim[] = [];
 
 const INITIAL_ERRORS: SAPError[] = [
   {
@@ -186,10 +63,138 @@ const ClaimContext = createContext<ClaimContextType | undefined>(undefined);
 export const ClaimProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [claims, setClaims] = useState<ExpenseClaim[]>(INITIAL_CLAIMS);
   const [errors, setErrors] = useState<SAPError[]>(INITIAL_ERRORS);
+  const [expenseTypes, setExpenseTypes] = useState<any[]>([]);
   const { currentUser } = useAuth();
 
   const autoApprovalThreshold = 100.00;
   const policyLimit = 1000.00;
+
+  const fetchExpenseTypes = async () => {
+    try {
+      const response = await fetch('http://localhost:3000/api/get-expense-types');
+      if (!response.ok) return;
+      
+      const data = await response.json();
+      const sapTypes = data.d?.results || data.value || [];
+      
+      if (sapTypes.length > 0) {
+        // Map the SAP expense types to objects containing the ID, Name, and Saknr
+        const mappedTypes = sapTypes.map((item: any) => ({
+           id: item.ZslNo || item.ExpenseType || '00001',
+           name: item.ZglName || item.Description || item.Exptype || 'Unknown Type',
+           saknr: item.Saknr || ''
+        }));
+        setExpenseTypes(mappedTypes);
+      }
+    } catch (err) {
+      console.error("Failed to fetch SAP expense types:", err);
+    }
+  };
+
+  const fetchClaims = async () => {
+    try {
+      // Don't fetch until the user is actually loaded from AuthContext
+      if (!currentUser?.employeeId) return;
+
+      // Extract numeric PERNR from currentUser
+      const loginIdForSAP = currentUser.employeeId.replace(/\D/g, '').padStart(8, '0');
+      
+      const response = await fetch(`http://localhost:3000/api/get-data?loginId=${loginIdForSAP}`);
+      if (!response.ok) return;
+      
+      const data = await response.json();
+      
+      let sapClaims = [];
+      if (data.d && data.d.results) {
+          sapClaims = data.d.results; // GET_ENTITYSET format
+      } else if (data.d) {
+          sapClaims = [data.d]; // GET_ENTITY format
+      } else if (data.value) {
+          sapClaims = data.value; // OData V4 format
+      } else if (data.EmpId) {
+          sapClaims = [data]; // Flat object fallback
+      } else if (Array.isArray(data)) {
+          sapClaims = data; // Direct array fallback
+      }
+      
+      const mappedClaims: ExpenseClaim[] = sapClaims.map((sap: any) => {
+          let status: ClaimStatus = 'Submitted';
+          if (sap.Status === 'D') status = 'Draft';
+          if (sap.Status === 'A') status = 'Approved';
+          if (sap.Status === 'R') status = 'Rejected';
+          if (sap.Status === 'P') status = 'Paid';
+          
+          let expenseType = 'Other';
+          let justification = '';
+          if (sap.CLAIMNAV && sap.CLAIMNAV.results && sap.CLAIMNAV.results.length > 0) {
+              expenseType = sap.CLAIMNAV.results[0].ExpenseType || 'Other';
+              justification = sap.CLAIMNAV.results[0].Description || '';
+          } else if (sap.CLAIMNAV && sap.CLAIMNAV.length > 0) {
+              expenseType = sap.CLAIMNAV[0].ExpenseType || 'Other';
+              justification = sap.CLAIMNAV[0].Description || '';
+          }
+
+          // Handle ClaimDate (use CreatedOn as fallback if ClaimDate is null)
+          let claimDateStr = '';
+          const dateToParse = sap.ClaimDate || sap.CreatedOn;
+          if (dateToParse) {
+              if (dateToParse.includes('Date(')) {
+                  const ts = parseInt(dateToParse.replace(/\D/g, ''), 10);
+                  claimDateStr = new Date(ts).toISOString().split('T')[0];
+              } else {
+                  claimDateStr = dateToParse.split('T')[0];
+              }
+          }
+
+          // Map attachments if Base64 data is present in the line items
+          const attachments = [];
+          if (sap.CLAIMNAV && sap.CLAIMNAV.results) {
+              sap.CLAIMNAV.results.forEach((item: any) => {
+                  if (item.Filename && item.Value) {
+                      attachments.push({
+                          name: item.Filename,
+                          type: item.Mimetype || 'application/pdf',
+                          uri: `data:${item.Mimetype || 'application/pdf'};base64,${item.Value}`
+                      });
+                  }
+              });
+          }
+
+          return {
+            id: sap.ClaimId,
+            employeeId: sap.EmpId,
+            employeeName: sap.EmpName,
+            department: sap.Department,
+            designation: sap.Designation,
+            claimDate: claimDateStr || new Date().toISOString().split('T')[0],
+            expenseType,
+            amount: parseFloat(sap.TotalAmount) || 0,
+            costCenter: sap.CostCenter,
+            justification,
+            attachments,
+            status,
+            workflowHistory: []
+          };
+      });
+      // If we got real data from SAP, merge it with existing local claims to avoid wiping out newly created claims
+      if (mappedClaims.length > 0) {
+        setClaims(prev => {
+          const merged = [...prev];
+          mappedClaims.forEach(sapClaim => {
+            const existingIdx = merged.findIndex(c => c.id === sapClaim.id);
+            if (existingIdx >= 0) {
+              merged[existingIdx] = sapClaim; // Update
+            } else {
+              merged.unshift(sapClaim); // Add to top
+            }
+          });
+          return merged;
+        });
+      }
+    } catch (err) {
+      console.error("Failed to fetch SAP claims:", err);
+    }
+  };
 
   // BR-001: Calculate KPIs dynamically
   const kpis = useMemo<ClaimKPIs>(() => {
@@ -200,6 +205,11 @@ export const ClaimProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     let paid = 0;
 
     claims.forEach(c => {
+      // Employee should only see KPIs for their own claims
+      if (currentUser?.role === 'employee' && c.employeeId !== currentUser.employeeId) {
+        return;
+      }
+
       if (c.status !== 'Draft') total++;
       if (c.status === 'Submitted') pending++;
       if (c.status === 'Approved' || c.status === 'Pending Release') approved++;
@@ -216,8 +226,8 @@ export const ClaimProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   // BR-002, BR-003, BR-004, BR-005, BR-006: Create Claim Logic
-  const addClaim = (claimData: Omit<ExpenseClaim, 'id' | 'status' | 'workflowHistory'>, isDraft: boolean, ignoreDuplicateWarn = false) => {
-    // Validation for submission
+  const addClaim = async (claimData: Omit<ExpenseClaim, 'id' | 'status' | 'workflowHistory'>, isDraft: boolean, ignoreDuplicateWarn = false) => {
+    // 1. Local Validation
     if (!isDraft) {
       if (!claimData.claimDate || !claimData.expenseType || !claimData.amount || !claimData.costCenter) {
         return { success: false, warning: 'Please fill in all mandatory fields before submitting.' };
@@ -227,7 +237,7 @@ export const ClaimProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return { success: false, warning: 'Supporting documents (at least 1 attachment) are mandatory for submitting a claim.' };
       }
 
-      // BR-005: Duplicate claim check
+      // BR-005: Duplicate claim check (Local Optimistic Check)
       if (!ignoreDuplicateWarn) {
         const isDuplicate = claims.some(c => 
           c.employeeId === claimData.employeeId && 
@@ -240,40 +250,106 @@ export const ClaimProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           return { success: false, warning: 'DUPLICATE_DETECTED: A claim with the exact same Employee ID, Claim Date, and Amount already exists. Do you wish to continue?' };
         }
       }
-
-      // BR-004: Policy limit check warning (let it proceed but inform if needed, or handle on UI level)
-      // The UI will show the warning banner, but here we allow it to proceed.
     }
 
-    const newId = `CLM-${Math.floor(1000 + Math.random() * 9000)}`;
-    let status: ClaimStatus = isDraft ? 'Draft' : 'Submitted';
-    let outcome = isDraft ? 'Draft' : 'Submitted';
-    let remarks = isDraft ? 'Saved as draft.' : 'Submitted for approval.';
+    // Find the selected SAP expense type object
+    const selectedSapType = expenseTypes.find(et => et.name === claimData.expenseType);
 
-    // BR-006: Auto-approval logic (only if not draft)
-    if (!isDraft && claimData.amount < autoApprovalThreshold) {
-      status = 'Approved';
-      outcome = 'Auto-Approved';
-      remarks = `Claim amount ($${claimData.amount}) is below the $${autoApprovalThreshold} threshold. Automatically approved by system.`;
-    }
-
-    const newClaim: ExpenseClaim = {
-      ...claimData,
-      id: newId,
-      status,
-      workflowHistory: [
-        {
-          step: isDraft ? 'Draft Created' : 'Submission',
-          actor: `${currentUser.employeeName} (${currentUser.role})`,
-          timestamp: getCurrentTimestamp(),
-          outcome,
-          remarks,
-        }
-      ]
+    // 2. Build the exact Deep Entity payload SAP expects
+    const empIdNumeric = claimData.employeeId.replace(/\D/g, '').padStart(8, '0');
+    
+    const sapPayload = {
+        ClaimId: empIdNumeric, // User requested the ID added during login to be sent here
+        EmpId: empIdNumeric,
+        EmpName: claimData.employeeName || 'Unknown',
+        Department: claimData.department || 'IT',
+        Designation: claimData.designation || 'Staff',
+        TotalAmount: claimData.amount.toFixed(3),
+        Currency: 'INR',
+        CostCenter: claimData.costCenter,
+        Status: isDraft ? 'D' : 'N',
+        CLAIMNAV: [
+            {
+                ClaimId: empIdNumeric, // Send same ID here as well
+                ItemNo: '000001',
+                ExpenseType: selectedSapType ? selectedSapType.id : claimData.expenseType,
+                Saknr: selectedSapType ? selectedSapType.saknr : '',
+                Amount: claimData.amount.toFixed(3),
+                Currency: 'INR',
+                Description: claimData.justification || 'Expense',
+                VendorName: 'External Vendor' // Or mapped from a form field if available
+            }
+        ]
     };
 
-    setClaims(prev => [newClaim, ...prev]);
-    return { success: true, claimId: newId };
+    // 3. Send request to Node.js Backend
+    try {
+        const formData = new FormData();
+        formData.append('claimData', JSON.stringify(sapPayload));
+
+        // Attach documents (handling Web browser Blob requirements)
+        if (claimData.attachments && claimData.attachments.length > 0) {
+            for (let i = 0; i < claimData.attachments.length; i++) {
+                const att = claimData.attachments[i];
+                try {
+                    // This works perfectly on Web (Chrome) to get a real File Blob
+                    const fileRes = await fetch(att.uri);
+                    const blob = await fileRes.blob();
+                    formData.append(`receipt_${i}`, blob, att.name);
+                } catch (e) {
+                    // Fallback for native iOS/Android
+                    formData.append(`receipt_${i}`, {
+                        uri: att.uri,
+                        name: att.name,
+                        type: 'application/pdf'
+                    } as any);
+                }
+            }
+        }
+
+        const response = await fetch('http://localhost:3000/api/submit', {
+            method: 'POST',
+            body: formData,
+            // fetch automatically sets correct multipart/form-data boundary headers
+        });
+
+        const responseData = await response.json();
+
+        // 5. Handle SAP Errors
+        if (!response.ok) {
+            const sapErrorMessage = responseData?.error?.message?.value || responseData?.error || 'Unknown SAP Error';
+            return { success: false, warning: `SAP Rejected: ${sapErrorMessage}` };
+        }
+
+        // 6. Success! Update local UI state
+        const newId = responseData?.ClaimId || `CLM-${Math.floor(1000 + Math.random() * 9000)}`;
+        let status: ClaimStatus = isDraft ? 'Draft' : 'Submitted';
+        let outcome = isDraft ? 'Draft' : 'Submitted';
+        let remarks = isDraft ? 'Saved as draft.' : 'Submitted for approval.';
+
+        // Auto-approval logic removed as requested. Always set to Submitted.
+
+        const newClaim: ExpenseClaim = {
+          ...claimData,
+          id: newId,
+          status,
+          workflowHistory: [
+            {
+              step: isDraft ? 'Draft Created' : 'Submission',
+              actor: `${currentUser?.employeeName || 'Unknown'} (${currentUser?.role || 'Unknown'})`,
+              timestamp: getCurrentTimestamp(),
+              outcome,
+              remarks,
+            }
+          ]
+        };
+
+        setClaims(prev => [newClaim, ...prev]);
+        return { success: true, claimId: newId };
+
+    } catch (err: any) {
+        return { success: false, warning: `Network Error: Failed to reach backend server. ${err.message}` };
+    }
   };
 
   // Update draft claim
@@ -295,11 +371,7 @@ export const ClaimProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     let outcome = isDraft ? 'Draft Updated' : 'Submitted';
     let remarks = isDraft ? 'Updated draft details.' : 'Submitted from draft.';
 
-    if (!isDraft && (claimData.amount ?? existing.amount) < autoApprovalThreshold) {
-      status = 'Approved';
-      outcome = 'Auto-Approved';
-      remarks = `Claim amount is below the $${autoApprovalThreshold} threshold. Automatically approved by system.`;
-    }
+    // Auto-approval logic removed as requested. Always set to Submitted.
 
     setClaims(prev => prev.map(c => {
       if (c.id === id) {
@@ -330,55 +402,138 @@ export const ClaimProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   // BR-009, BR-011: Manager Approve
-  const approveClaim = (id: string) => {
-    setClaims(prev => prev.map(c => {
-      if (c.id === id) {
-        return {
-          ...c,
-          status: 'Approved',
-          workflowHistory: [
-            ...c.workflowHistory,
-            {
-              step: 'Manager Review',
-              actor: `${currentUser.employeeName} (Manager)`,
-              timestamp: getCurrentTimestamp(),
-              outcome: 'Approved',
-              remarks: 'Approved by department manager.'
-            }
-          ]
-        };
+  const approveClaim = async (id: string) => {
+    const claim = claims.find(c => c.id === id);
+    if (!claim) return { success: false, error: 'Claim not found' };
+
+    try {
+      const selectedSapType = expenseTypes.find(et => et.name === claim.expenseType);
+      const empIdNumeric = claim.employeeId.replace(/\D/g, '').padStart(8, '0');
+      
+      const loginIdNumeric = currentUser?.employeeId?.replace(/\D/g, '').padStart(8, '0') || '';
+      const putData = {
+          ClaimId: claim.id, // Must be the actual Claim ID from SAP
+          EmpId: empIdNumeric,
+          LoginId: loginIdNumeric, // The manager/finance user approving the claim
+          EmpName: claim.employeeName || 'Unknown',
+          Department: claim.department || 'IT',
+          Designation: claim.designation || 'Staff',
+          TotalAmount: claim.amount.toFixed(3),
+          Currency: 'INR',
+          CostCenter: claim.costCenter,
+          Status: 'A', // Sending Approved status
+          ApprovalRequired: 'A' // Action: Approve
+      };
+
+      const response = await fetch(`http://localhost:3000/api/approve-claim/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ putData })
+      });
+
+      if (!response.ok) {
+        let errMsg = 'SAP Backend rejected the approval';
+        try {
+          const errData = await response.json();
+          if (errData.error) errMsg = errData.error;
+        } catch (e) {}
+        throw new Error(errMsg);
       }
-      return c;
-    }));
+
+      setClaims(prev => prev.map(c => {
+        if (c.id === id) {
+          return {
+            ...c,
+            status: 'Approved',
+            workflowHistory: [
+              ...c.workflowHistory,
+              {
+                step: 'Manager Review',
+                actor: `${currentUser?.employeeName} (Manager)`,
+                timestamp: getCurrentTimestamp(),
+                outcome: 'Approved',
+                remarks: 'Approved by department manager.'
+              }
+            ]
+          };
+        }
+        return c;
+      }));
+
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err.message };
+    }
   };
 
   // BR-010, BR-011: Manager Reject with mandatory remarks
-  const rejectClaim = (id: string, remarks: string) => {
+  const rejectClaim = async (id: string, remarks: string) => {
     if (!remarks || remarks.trim() === '') {
       return { success: false, error: 'Rejection remarks are mandatory.' };
     }
 
-    setClaims(prev => prev.map(c => {
-      if (c.id === id) {
-        return {
-          ...c,
-          status: 'Rejected',
-          workflowHistory: [
-            ...c.workflowHistory,
-            {
-              step: 'Manager Review',
-              actor: `${currentUser.employeeName} (Manager)`,
-              timestamp: getCurrentTimestamp(),
-              outcome: 'Rejected',
-              remarks
-            }
-          ]
-        };
-      }
-      return c;
-    }));
+    const claim = claims.find(c => c.id === id);
+    if (!claim) return { success: false, error: 'Claim not found' };
 
-    return { success: true };
+    try {
+      const selectedSapType = expenseTypes.find(et => et.name === claim.expenseType);
+      const empIdNumeric = claim.employeeId.replace(/\D/g, '').padStart(8, '0');
+      
+      const loginIdNumeric = currentUser?.employeeId?.replace(/\D/g, '').padStart(8, '0') || '';
+      const putData = {
+          ClaimId: claim.id, // Must be the actual Claim ID from SAP
+          EmpId: empIdNumeric,
+          LoginId: loginIdNumeric, // The manager/finance user rejecting the claim
+          EmpName: claim.employeeName || 'Unknown',
+          Department: claim.department || 'IT',
+          Designation: claim.designation || 'Staff',
+          TotalAmount: claim.amount.toFixed(3),
+          Currency: 'INR',
+          CostCenter: claim.costCenter,
+          Status: 'R', // Sending Rejected status
+          ApprovalRequired: 'R', // Action: Reject
+          RejReason: remarks    // Rejection reason text
+      };
+
+      const response = await fetch(`http://localhost:3000/api/approve-claim/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ putData })
+      });
+
+      if (!response.ok) {
+        let errMsg = 'SAP Backend rejected the rejection';
+        try {
+          const errData = await response.json();
+          if (errData.error) errMsg = errData.error;
+        } catch (e) {}
+        throw new Error(errMsg);
+      }
+
+      setClaims(prev => prev.map(c => {
+        if (c.id === id) {
+          return {
+            ...c,
+            status: 'Rejected',
+            workflowHistory: [
+              ...c.workflowHistory,
+              {
+                step: 'Manager Review',
+                actor: `${currentUser?.employeeName} (Manager)`,
+                timestamp: getCurrentTimestamp(),
+                outcome: 'Rejected',
+                remarks
+              }
+            ]
+          };
+        }
+        return c;
+      }));
+
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err.message };
+    }
   };
 
   // Clarification request placeholder
@@ -477,14 +632,22 @@ export const ClaimProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // BR-007, BR-008: Filtering & Searching
   const filterClaims = (roleFilter?: 'employee' | 'manager' | 'finance', search?: string, expenseType?: string, status?: string) => {
     return claims.filter(c => {
-      // Role filtering logic
+      // Role filtering logic (Segregation by EmpId and LoginId)
       if (roleFilter === 'employee') {
-        // Employee sees their own claims
-        if (c.employeeId !== currentUser.employeeId && currentUser.role === 'employee') return false;
+        // My Claims tab: Only show claims where EmpId matches the logged-in user's LoginId
+        if (currentUser && c.employeeId !== currentUser.employeeId) {
+          return false;
+        }
       } else if (roleFilter === 'manager') {
+        // Approvals tab: Only show claims where EmpId does NOT match the logged-in user's LoginId
+        if (currentUser && c.employeeId === currentUser.employeeId) return false;
+        
         // Manager sees Submitted claims for approval
         if (c.status !== 'Submitted') return false;
       } else if (roleFilter === 'finance') {
+        // Finance Approvals tab: Only show claims where EmpId does NOT match the logged-in user's LoginId
+        if (currentUser && c.employeeId === currentUser.employeeId) return false;
+
         // Finance sees Approved and Pending Release claims
         if (c.status !== 'Approved' && c.status !== 'Pending Release') return false;
       }
@@ -513,6 +676,13 @@ export const ClaimProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
   };
 
+  // Automatically re-fetch claims whenever the logged-in user changes (or loads after a refresh)
+  useEffect(() => {
+    if (currentUser?.employeeId) {
+      fetchClaims();
+    }
+  }, [currentUser]);
+
   return (
     <ClaimContext.Provider value={{
       claims,
@@ -531,6 +701,9 @@ export const ClaimProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       retrySAPPosting,
       getClaimById,
       filterClaims,
+      fetchClaims,
+      expenseTypes,
+      fetchExpenseTypes,
     }}>
       {children}
     </ClaimContext.Provider>

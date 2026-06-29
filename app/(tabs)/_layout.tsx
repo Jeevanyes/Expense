@@ -37,7 +37,6 @@ export default function TabLayout() {
         name="create"
         options={{
           title: 'Create Claim',
-          href: activeRole === 'employee' ? '/(tabs)/create' : null,
           tabBarIcon: ({ color, size }) => <Ionicons name="add-circle-outline" size={size} color={color} />,
         }}
       />
@@ -45,7 +44,6 @@ export default function TabLayout() {
         name="my-claims"
         options={{
           title: 'My Claims',
-          href: activeRole === 'employee' ? '/(tabs)/my-claims' : null,
           tabBarIcon: ({ color, size }) => <Ionicons name="document-text-outline" size={size} color={color} />,
         }}
       />

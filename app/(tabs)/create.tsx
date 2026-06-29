@@ -1,23 +1,16 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, Alert, Modal, Pressable } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import * as DocumentPicker from 'expo-document-picker';
 import { useRouter } from 'expo-router';
+import React, { useState, useEffect } from 'react';
+import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useAuth } from '../../src/context/AuthContext';
 import { useClaim } from '../../src/context/ClaimContext';
-import * as DocumentPicker from 'expo-document-picker';
-import { Ionicons } from '@expo/vector-icons';
 import { Attachment } from '../../src/types';
 
-const EXPENSE_TYPES = [
-  'Travel & Accommodation',
-  'Meals & Per Diem',
-  'Client Entertainment',
-  'Office Supplies',
-  'Hardware Reimbursement',
-  'Software Subscriptions',
-];
+// Remove hardcoded EXPENSE_TYPES
 
 const COST_CENTERS = [
-  'CC-SALES-US',
+  'CC-SA',
   'CC-ENG-GLOBAL',
   'CC-MARKETING-UK',
   'CC-FINANCE-HQ',
@@ -27,11 +20,29 @@ const COST_CENTERS = [
 export default function CreateClaimScreen() {
   const router = useRouter();
   const { currentUser } = useAuth();
-  const { addClaim, policyLimit, autoApprovalThreshold } = useClaim();
+  const { addClaim, policyLimit, autoApprovalThreshold, expenseTypes, fetchExpenseTypes } = useClaim();
+
+  // If currentUser is null (e.g. during a page reload before redirecting to login), don't render to prevent crashes
+  if (!currentUser) return null;
+
+  // Fetch expense types on mount
+  useEffect(() => {
+    fetchExpenseTypes();
+  }, []);
+
+  // Use dynamic types for picker, fallback to empty if still loading
+  const dynamicExpenseTypes = expenseTypes.map(et => et.name);
 
   // Form State
   const [claimDate, setClaimDate] = useState(new Date().toISOString().split('T')[0]);
-  const [expenseType, setExpenseType] = useState(EXPENSE_TYPES[0]);
+  const [expenseType, setExpenseType] = useState(dynamicExpenseTypes[0] || 'Select Expense Type');
+
+  // Update default selected value when types finish loading
+  useEffect(() => {
+    if (expenseTypes.length > 0 && expenseType === 'Select Expense Type') {
+      setExpenseType(expenseTypes[0].name);
+    }
+  }, [expenseTypes]);
   const [amountStr, setAmountStr] = useState('');
   const [costCenter, setCostCenter] = useState(COST_CENTERS[0]);
   const [justification, setJustification] = useState('');
@@ -79,7 +90,7 @@ export default function CreateClaimScreen() {
     setAttachments(prev => prev.filter(a => a.id !== id));
   };
 
-  const handleSubmit = (isDraft: boolean, ignoreDuplicateWarn = false) => {
+  const handleSubmit = async (isDraft: boolean, ignoreDuplicateWarn = false) => {
     const claimData = {
       employeeId: currentUser.employeeId,
       employeeName: currentUser.employeeName,
@@ -93,7 +104,7 @@ export default function CreateClaimScreen() {
       attachments,
     };
 
-    const result = addClaim(claimData, isDraft, ignoreDuplicateWarn);
+    const result = await addClaim(claimData, isDraft, ignoreDuplicateWarn);
 
     if (!result.success) {
       if (result.warning?.startsWith('DUPLICATE_DETECTED')) {
@@ -109,19 +120,19 @@ export default function CreateClaimScreen() {
     // Success
     Alert.alert(
       isDraft ? 'Draft Saved' : 'Claim Submitted',
-      isDraft 
-        ? 'Your expense claim has been saved as a draft.' 
-        : `Your claim has been successfully submitted.${isAutoApprove ? ' Amount is below threshold ($100), claim has been auto-approved!' : ''}`,
+      isDraft
+        ? 'Your expense claim has been saved as a draft.'
+        : `Your claim has been successfully submitted.${isAutoApprove ? ' Amount is below threshold (₹100), claim has been auto-approved!' : ''}`,
       [
-        { 
-          text: 'OK', 
+        {
+          text: 'OK',
           onPress: () => {
             // Reset form and navigate
             setAmountStr('');
             setJustification('');
             setAttachments([]);
-            router.push('/(tabs)/my-claims');
-          } 
+            router.replace('/(tabs)');
+          }
         }
       ]
     );
@@ -170,7 +181,7 @@ export default function CreateClaimScreen() {
           <Ionicons name="chevron-down" size={20} color="#64748B" />
         </TouchableOpacity>
 
-        <Text style={styles.inputLabel}>Amount ($) *</Text>
+        <Text style={styles.inputLabel}>Amount (₹) *</Text>
         <TextInput
           style={styles.textInput}
           value={amountStr}
@@ -186,7 +197,7 @@ export default function CreateClaimScreen() {
             <View style={styles.warningTextCol}>
               <Text style={styles.warningTitle}>Policy Limit Exceeded</Text>
               <Text style={styles.warningDesc}>
-                This claim exceeds the company policy limit of ${policyLimit}. You may proceed with submission, but it will require additional executive review.
+                This claim exceeds the company policy limit of ₹${policyLimit}. You may proceed with submission, but it will require additional executive review.
               </Text>
             </View>
           </View>
@@ -197,7 +208,7 @@ export default function CreateClaimScreen() {
           <View style={styles.autoApproveBanner}>
             <Ionicons name="checkmark-circle-outline" size={20} color="#047857" />
             <Text style={styles.autoApproveText}>
-              Claim is under $100 threshold. Will be automatically approved upon submission!
+              Claim is under ₹100 threshold. Will be automatically approved upon submission!
             </Text>
           </View>
         )}
@@ -248,7 +259,7 @@ export default function CreateClaimScreen() {
           <Ionicons name="save-outline" size={20} color="#005A9E" />
           <Text style={styles.draftBtnText}>Save as Draft</Text>
         </TouchableOpacity>
-        
+
         <TouchableOpacity style={styles.submitBtn} onPress={() => handleSubmit(false)}>
           <Ionicons name="send" size={20} color="#FFFFFF" />
           <Text style={styles.submitBtnText}>Submit Claim</Text>
@@ -260,17 +271,17 @@ export default function CreateClaimScreen() {
         <Pressable style={styles.modalOverlay} onPress={() => setTypeModalVisible(false)}>
           <View style={styles.modalBox}>
             <Text style={styles.modalBoxTitle}>Select Expense Type</Text>
-            {EXPENSE_TYPES.map(item => (
+            {dynamicExpenseTypes.map((type, index) => (
               <TouchableOpacity
-                key={item}
+                key={type}
                 style={styles.modalOption}
                 onPress={() => {
-                  setExpenseType(item);
+                  setExpenseType(type);
                   setTypeModalVisible(false);
                 }}
               >
-                <Text style={styles.modalOptionText}>{item}</Text>
-                {expenseType === item && <Ionicons name="checkmark" size={20} color="#005A9E" />}
+                <Text style={styles.modalOptionText}>{type}</Text>
+                {expenseType === type && <Ionicons name="checkmark" size={20} color="#005A9E" />}
               </TouchableOpacity>
             ))}
           </View>
@@ -308,7 +319,7 @@ export default function CreateClaimScreen() {
             </View>
             <Text style={styles.duplicateModalTitle}>Potential Duplicate Detected</Text>
             <Text style={styles.duplicateModalDesc}>
-              A claim with the exact same Employee ID ({currentUser.employeeId}), Claim Date ({claimDate}), and Amount (${parsedAmount}) already exists in the system.
+              A claim with the exact same Employee ID ({currentUser.employeeId}), Claim Date ({claimDate}), and Amount (₹{parsedAmount}) already exists in the system.
             </Text>
             <Text style={styles.duplicateModalQuestion}>Do you wish to proceed and create this claim anyway?</Text>
 
@@ -316,8 +327,8 @@ export default function CreateClaimScreen() {
               <TouchableOpacity style={styles.cancelModalBtn} onPress={() => setDuplicateWarnModal(false)}>
                 <Text style={styles.cancelModalBtnText}>Cancel</Text>
               </TouchableOpacity>
-              <TouchableOpacity 
-                style={styles.proceedModalBtn} 
+              <TouchableOpacity
+                style={styles.proceedModalBtn}
                 onPress={() => {
                   setDuplicateWarnModal(false);
                   handleSubmit(pendingDraftFlag, true);

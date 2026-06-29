@@ -13,7 +13,7 @@ const ROLES: { label: string; value: UserRole; icon: keyof typeof Ionicons.glyph
 ];
 
 export const RoleSwitcher: React.FC = () => {
-  const { activeRole, setActiveRole, currentUser } = useAuth();
+  const { activeRole, setActiveRole, currentUser, logout } = useAuth();
   const [modalVisible, setModalVisible] = useState(false);
 
   const currentRoleObj = ROLES.find(r => r.value === activeRole);
@@ -30,9 +30,9 @@ export const RoleSwitcher: React.FC = () => {
             <Ionicons name={currentRoleObj?.icon || 'person'} size={20} color="#FFFFFF" />
           </View>
           <View>
-            <Text style={styles.title}>SAP Fiori | {currentUser.employeeName}</Text>
+            <Text style={styles.title}>SAP Fiori | {currentUser?.employeeName || 'Guest'}</Text>
             <View style={styles.badgeContainer}>
-              <Text style={styles.roleBadgeText}>Role: {currentRoleObj?.label}</Text>
+              <Text style={styles.roleBadgeText}>Role: {currentRoleObj?.label || 'None'}</Text>
               <Ionicons name="chevron-down" size={14} color="#005A9E" style={styles.chevron} />
             </View>
           </View>
@@ -88,6 +88,16 @@ export const RoleSwitcher: React.FC = () => {
                 );
               })}
             </View>
+
+            <TouchableOpacity 
+              style={{ marginTop: 20, padding: 15, backgroundColor: '#fee2e2', borderRadius: 8, alignItems: 'center' }}
+              onPress={() => {
+                setModalVisible(false);
+                logout();
+              }}
+            >
+              <Text style={{ color: '#b91c1c', fontWeight: 'bold', fontSize: 16 }}>Logout / Clear Session</Text>
+            </TouchableOpacity>
           </Pressable>
         </Pressable>
       </Modal>

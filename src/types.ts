@@ -1,4 +1,4 @@
-export type UserRole = 'employee' | 'manager' | 'finance' | 'admin' | 'audit';
+export type UserRole = 'employee' | 'manager' | 'finance';
 
 export type ClaimStatus = 'Draft' | 'Submitted' | 'Approved' | 'Rejected' | 'Pending Release' | 'Paid';
 

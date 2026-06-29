@@ -105,7 +105,7 @@ export default function FinanceScreen() {
                       <Text style={styles.employeeName}>{claim.employeeName} ({claim.department})</Text>
                     </View>
                     <View style={styles.amountBadgeCol}>
-                      <Text style={styles.amount}>${claim.amount.toFixed(2)}</Text>
+                      <Text style={styles.amount}>₹{claim.amount.toFixed(2)}</Text>
                       <View style={[styles.statusBadge, { backgroundColor: badge.bg }]}>
                         <Text style={[styles.statusText, { color: badge.text }]}>{claim.status}</Text>
                       </View>
