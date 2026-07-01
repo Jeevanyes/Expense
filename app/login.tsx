@@ -6,13 +6,11 @@ import { UserRole } from '../src/types';
 export default function LoginScreen() {
   const { login } = useAuth();
 
-  const [selectedRole, setSelectedRole] = useState<UserRole>('employee');
   const [employeeId, setEmployeeId] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
   const [step, setStep] = useState<'ID' | 'OTP'>('ID');
   const [otp, setOtp] = useState('');
-  const [generatedOtp, setGeneratedOtp] = useState('');
   const [email, setEmail] = useState('');
 
   const handleSendOtp = async () => {
@@ -27,32 +25,35 @@ export default function LoginScreen() {
       return;
     }
 
+    const numericId = trimmedId.replace(/\D/g, '');
+    if (!numericId || numericId.length > 8) {
+      Alert.alert('Error', 'Employee ID must contain a valid numeric identifier');
+      return;
+    }
+
     setIsLoading(true);
     try {
       // Call the new SAP LoginSet via our node server
-      const empIdForSAP = trimmedId.replace(/\D/g, '').padStart(8, '0');
+      const empIdForSAP = numericId.padStart(8, '0');
       const response = await fetch(`http://localhost:3000/api/send-otp?loginId=${empIdForSAP}`);
-
-      if (!response.ok) {
-        throw new Error('SAP backend error: ' + response.status);
-      }
-      
       const data = await response.json();
-      const userEmail = data?.d?.Email || data?.Email || '';
-      if (userEmail) setEmail(userEmail);
 
-      // We do not extract the OTP from the response anymore because SAP emails it.
-      // We just move the user to the OTP screen.
+      const responseType = (data?.d?.Type || data?.Type || '').toString().toUpperCase();
+      const apiErrorMessage = data?.error || data?.d?.Message || data?.Message || 'Unable to send OTP';
+      const userEmail = data?.d?.Email || data?.Email || '';
+
+      if (!response.ok || responseType === 'E' || !userEmail) {
+        Alert.alert('Error', apiErrorMessage || 'Employee ID not found or not registered for OTP');
+        return;
+      }
+
+      setEmail(userEmail);
       setStep('OTP');
       Alert.alert('OTP Sent', `Please check your email for the verification code.`);
 
     } catch (error) {
-      console.log('SAP verification failed, but bypassing to allow testing:', error);
-      // Fallback bypass for testing if SAP crashes
-      const fakeOtp = Math.floor(100000 + Math.random() * 900000).toString();
-      setGeneratedOtp(fakeOtp);
-      setStep('OTP');
-      Alert.alert('Test OTP Sent', `SAP is down. Use this test OTP: ${fakeOtp}`);
+      console.error('Error sending OTP:', error);
+      Alert.alert('Error', 'Unable to send OTP. Please check your Employee ID and try again.');
     } finally {
       setIsLoading(false);
     }
@@ -66,33 +67,28 @@ export default function LoginScreen() {
     
     setIsLoading(true);
     const trimmedId = employeeId.trim();
+    let detectedRole: UserRole = 'employee';
 
     try {
-      // If we are using the fallback test OTP because SAP was down
-      if (generatedOtp) {
-        if (otp !== generatedOtp) {
-          Alert.alert('Error', 'Invalid Test OTP.');
-          setIsLoading(false);
-          return;
-        }
-      } else {
-        // True Backend Validation!
-        const empIdForSAP = trimmedId.replace(/\D/g, '').padStart(8, '0');
-        const response = await fetch('http://localhost:3000/api/verify-otp', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ loginId: empIdForSAP, otp, email })
-        });
+      const empIdForSAP = trimmedId.replace(/\D/g, '').padStart(8, '0');
+      const response = await fetch('http://localhost:3000/api/verify-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ loginId: empIdForSAP, otp, email })
+      });
 
-        if (!response.ok) {
-          Alert.alert('Error', 'Invalid OTP or SAP Server Error.');
-          setIsLoading(false);
-          return;
-        }
+      const data = await response.json();
+      if (!response.ok) {
+        const message = data?.error || 'Invalid OTP or SAP Server Error.';
+        Alert.alert('Error', message);
+        setIsLoading(false);
+        return;
       }
+
+      detectedRole = (data?.role || 'employee') as UserRole;
       
       // Login successful!
-      const success = login(trimmedId.toUpperCase(), selectedRole);
+      const success = login(trimmedId.toUpperCase(), detectedRole);
       if (!success) {
         Alert.alert('Error', 'Login failed.');
       }
@@ -117,21 +113,7 @@ export default function LoginScreen() {
 
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Login</Text>
-          <Text style={styles.cardSubtitle}>Select your role and enter your Employee ID</Text>
-
-          <View style={styles.roleContainer}>
-            {(['employee', 'manager', 'finance'] as UserRole[]).map((role) => (
-              <TouchableOpacity
-                key={role}
-                style={[styles.roleButton, selectedRole === role && styles.roleButtonActive]}
-                onPress={() => setSelectedRole(role)}
-              >
-                <Text style={[styles.roleText, selectedRole === role && styles.roleTextActive]}>
-                  {role === 'employee' ? 'User' : role.charAt(0).toUpperCase() + role.slice(1)}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
+          <Text style={styles.cardSubtitle}>Enter your Employee ID to continue</Text>
 
           {step === 'ID' ? (
             <>

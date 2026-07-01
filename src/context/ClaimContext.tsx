@@ -1,5 +1,5 @@
-import React, { createContext, useContext, useState, useMemo, useEffect } from 'react';
-import { ExpenseClaim, ClaimStatus, WorkflowEvent, SAPError, ClaimKPIs, Attachment } from '../types';
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { ClaimKPIs, ClaimStatus, ExpenseClaim, SAPError } from '../types';
 import { useAuth } from './AuthContext';
 
 interface ClaimContextType {
@@ -172,6 +172,7 @@ export const ClaimProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             costCenter: sap.CostCenter,
             justification,
             attachments,
+            currentApprover: sap.CurrentApprover || sap.currentApprover || '',
             status,
             workflowHistory: []
           };
@@ -226,7 +227,7 @@ export const ClaimProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   // BR-002, BR-003, BR-004, BR-005, BR-006: Create Claim Logic
-  const addClaim = async (claimData: Omit<ExpenseClaim, 'id' | 'status' | 'workflowHistory'>, isDraft: boolean, ignoreDuplicateWarn = false) => {
+  const addClaim = async (claimData: Omit<ExpenseClaim, 'id' | 'status' | 'workflowHistory'>, isDraft: boolean, ignoreDuplicateWarn = false, existingClaimId: string = '') => {
     // 1. Local Validation
     if (!isDraft) {
       if (!claimData.claimDate || !claimData.expenseType || !claimData.amount || !claimData.costCenter) {
@@ -259,7 +260,7 @@ export const ClaimProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const empIdNumeric = claimData.employeeId.replace(/\D/g, '').padStart(8, '0');
     
     const sapPayload = {
-        ClaimId: empIdNumeric, // User requested the ID added during login to be sent here
+        ClaimId: existingClaimId ? existingClaimId : '', // Create-time empty, resubmit uses existing claim ID
         EmpId: empIdNumeric,
         EmpName: claimData.employeeName || 'Unknown',
         Department: claimData.department || 'IT',
@@ -270,7 +271,7 @@ export const ClaimProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         Status: isDraft ? 'D' : 'N',
         CLAIMNAV: [
             {
-                ClaimId: empIdNumeric, // Send same ID here as well
+                ClaimId: existingClaimId ? existingClaimId : '', // Reuse existing claim ID on resubmit
                 ItemNo: '000001',
                 ExpenseType: selectedSapType ? selectedSapType.id : claimData.expenseType,
                 Saknr: selectedSapType ? selectedSapType.saknr : '',
@@ -314,15 +315,20 @@ export const ClaimProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         });
 
         const responseData = await response.json();
+        console.log('[SUBMIT] Response Status:', response.status);
+        console.log('[SUBMIT] Response Data:', responseData);
 
         // 5. Handle SAP Errors
         if (!response.ok) {
             const sapErrorMessage = responseData?.error?.message?.value || responseData?.error || 'Unknown SAP Error';
+            console.error('[SUBMIT] Error:', sapErrorMessage);
             return { success: false, warning: `SAP Rejected: ${sapErrorMessage}` };
         }
 
         // 6. Success! Update local UI state
-        const newId = responseData?.ClaimId || `CLM-${Math.floor(1000 + Math.random() * 9000)}`;
+        const newId = responseData?.d?.ClaimId || responseData?.ClaimId || `CLM-${Math.floor(1000 + Math.random() * 9000)}`;
+        console.log('[SUBMIT] Success! Claim ID:', newId);
+        
         let status: ClaimStatus = isDraft ? 'Draft' : 'Submitted';
         let outcome = isDraft ? 'Draft' : 'Submitted';
         let remarks = isDraft ? 'Saved as draft.' : 'Submitted for approval.';
@@ -345,9 +351,11 @@ export const ClaimProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         };
 
         setClaims(prev => [newClaim, ...prev]);
+        console.log('[SUBMIT] Returning success');
         return { success: true, claimId: newId };
 
     } catch (err: any) {
+        console.error('[SUBMIT] Catch Error:', err);
         return { success: false, warning: `Network Error: Failed to reach backend server. ${err.message}` };
     }
   };
@@ -639,14 +647,34 @@ export const ClaimProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           return false;
         }
       } else if (roleFilter === 'manager') {
-        // Approvals tab: Only show claims where EmpId does NOT match the logged-in user's LoginId
-        if (currentUser && c.employeeId === currentUser.employeeId) return false;
-        
-        // Manager sees Submitted claims for approval
+        // Manager Approvals: include if current user is the designated approver OR employeeId differs
+        const userNumeric = currentUser?.employeeId?.replace(/\D/g, '').padStart(8, '0') || '';
+        const approverNumeric = (c.currentApprover || '').toString().replace(/\D/g, '').padStart(8, '0');
+
+        if (currentUser) {
+          // If current user is the current approver, include the claim
+          if (approverNumeric === userNumeric) {
+            // allowed through
+          } else {
+            // Otherwise exclude claims where empId equals logged-in user (they shouldn't approve their own claims)
+            if (c.employeeId === currentUser.employeeId) return false;
+          }
+        }
+
+        // Manager sees only Submitted claims for approval
         if (c.status !== 'Submitted') return false;
       } else if (roleFilter === 'finance') {
-        // Finance Approvals tab: Only show claims where EmpId does NOT match the logged-in user's LoginId
-        if (currentUser && c.employeeId === currentUser.employeeId) return false;
+        // Finance Approvals: include if current user is the designated approver OR employeeId differs
+        const userNumericF = currentUser?.employeeId?.replace(/\D/g, '').padStart(8, '0') || '';
+        const approverNumericF = (c.currentApprover || '').toString().replace(/\D/g, '').padStart(8, '0');
+
+        if (currentUser) {
+          if (approverNumericF === userNumericF) {
+            // allowed through
+          } else {
+            if (c.employeeId === currentUser.employeeId) return false;
+          }
+        }
 
         // Finance sees Approved and Pending Release claims
         if (c.status !== 'Approved' && c.status !== 'Pending Release') return false;

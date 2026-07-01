@@ -1,15 +1,25 @@
-import React from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
-import { useRouter } from 'expo-router';
-import { useClaim } from '../../src/context/ClaimContext';
-import { useAuth } from '../../src/context/AuthContext';
 import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
+import { useState } from 'react';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useAuth } from '../../src/context/AuthContext';
+import { useClaim } from '../../src/context/ClaimContext';
 import { ExpenseClaim } from '../../src/types';
 
 export default function DashboardScreen() {
   const router = useRouter();
   const { kpis, claims } = useClaim();
-  const { activeRole } = useAuth();
+  const { activeRole, currentUser, logout } = useAuth();
+  const [logoutModalVisible, setLogoutModalVisible] = useState(false);
+
+  const handleLogout = () => {
+    const completeLogout = () => {
+      logout();
+      router.replace('/login');
+    };
+    // Open centered modal for confirmation
+    setLogoutModalVisible(true);
+  };
 
   const getStatusBadge = (status: ExpenseClaim['status']) => {
     switch (status) {
@@ -30,9 +40,38 @@ export default function DashboardScreen() {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <View style={styles.headerSection}>
-        <Text style={styles.appSubtitle}>SAP FIORI HORIZON LAUNCHPAD</Text>
-        <Text style={styles.pageTitle}>Expense Claim Dashboard</Text>
+        <View style={styles.userRow}>
+          <View style={styles.userInfo}>
+            <View style={styles.userIcon}>
+              <Ionicons name="person" size={20} color="#FFFFFF" />
+            </View>
+            <View>
+              <Text style={styles.userLabel}>Logged in as</Text>
+              <Text style={styles.userText}>{currentUser?.employeeId || 'Unknown User'}</Text>
+            </View>
+          </View>
+          <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout}>
+            <Ionicons name="log-out-outline" size={20} color="#005A9E" />
+            <Text style={styles.logoutText}>Logout</Text>
+          </TouchableOpacity>
+        </View>
       </View>
+
+      <Modal visible={logoutModalVisible} transparent animationType="fade">
+        <Pressable style={styles.modalOverlay} onPress={() => setLogoutModalVisible(false)}>
+          <View style={styles.logoutModalBox}>
+            <Text style={styles.logoutModalTitle}>Are you sure you want to logout?</Text>
+            <View style={styles.logoutModalActions}>
+              <TouchableOpacity style={styles.logoutModalCancel} onPress={() => setLogoutModalVisible(false)}>
+                <Text style={styles.logoutModalCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.logoutModalConfirm} onPress={() => { setLogoutModalVisible(false); logout(); router.replace('/login'); }}>
+                <Text style={styles.logoutModalConfirmText}>Logout</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Pressable>
+      </Modal>
 
       {/* KPI Cards Section (BR-001) */}
       <Text style={styles.sectionTitle}>Key Performance Indicators</Text>
@@ -61,11 +100,11 @@ export default function DashboardScreen() {
           <Ionicons name="cash-outline" size={24} color="#10B981" style={styles.kpiIcon} />
         </View>
 
-        <View style={[styles.kpiCard, styles.cardRed]}>
+        <TouchableOpacity style={[styles.kpiCard, styles.cardRed]} onPress={() => router.push('/(tabs)/my-claims?status=Rejected')}>
           <Text style={styles.kpiCount}>{kpis.rejected}</Text>
           <Text style={styles.kpiLabel}>Rejected Claims</Text>
           <Ionicons name="close-circle-outline" size={24} color="#DC2626" style={styles.kpiIcon} />
-        </View>
+        </TouchableOpacity>
       </View>
 
       {/* Quick Actions */}
@@ -74,12 +113,9 @@ export default function DashboardScreen() {
           <Text style={styles.bannerTitle}>Need to submit a reimbursement?</Text>
           <Text style={styles.bannerSub}>Attach receipts and route to your manager instantly.</Text>
         </View>
-        <TouchableOpacity 
+        <TouchableOpacity
           style={styles.actionBtn}
           onPress={() => {
-            if (activeRole !== 'employee') {
-              alert('Switching to Employee tab view to create claim.');
-            }
             router.push('/(tabs)/create');
           }}
         >
@@ -182,6 +218,49 @@ const styles = StyleSheet.create({
   cardGreen: { borderBottomWidth: 4, borderBottomColor: '#059669' },
   cardEmerald: { borderBottomWidth: 4, borderBottomColor: '#10B981' },
   cardRed: { borderBottomWidth: 4, borderBottomColor: '#DC2626' },
+  userRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 24,
+  },
+  userInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  userIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#005A9E',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 12,
+  },
+  userLabel: {
+    fontSize: 12,
+    color: '#64748B',
+    marginBottom: 2,
+  },
+  userText: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  logoutBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#E2E8F0',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+  },
+  logoutText: {
+    marginLeft: 8,
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#005A9E',
+  },
   kpiCount: {
     fontSize: 26,
     fontWeight: '800',
@@ -297,6 +376,55 @@ const styles = StyleSheet.create({
   },
   statusText: {
     fontSize: 11,
+    fontWeight: '700',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  logoutModalBox: {
+    width: '90%',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    padding: 20,
+    alignItems: 'center',
+  },
+  logoutModalTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#0F172A',
+    marginBottom: 16,
+    textAlign: 'center',
+  },
+  logoutModalActions: {
+    flexDirection: 'row',
+    width: '100%',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  logoutModalCancel: {
+    flex: 1,
+    borderRadius: 10,
+    paddingVertical: 12,
+    alignItems: 'center',
+    backgroundColor: '#F1F5F9',
+  },
+  logoutModalCancelText: {
+    color: '#334155',
+    fontWeight: '700',
+  },
+  logoutModalConfirm: {
+    flex: 1,
+    borderRadius: 10,
+    paddingVertical: 12,
+    alignItems: 'center',
+    backgroundColor: '#DC2626',
+  },
+  logoutModalConfirmText: {
+    color: '#FFFFFF',
     fontWeight: '700',
   },
 });

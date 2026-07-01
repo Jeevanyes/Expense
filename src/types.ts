@@ -31,6 +31,7 @@ export interface ExpenseClaim {
   attachments: Attachment[];
   status: ClaimStatus;
   workflowHistory: WorkflowEvent[];
+  currentApprover?: string;
 }
 
 export interface SAPError {

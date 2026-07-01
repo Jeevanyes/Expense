@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
-import { useRouter } from 'expo-router';
-import React, { useState, useEffect } from 'react';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useEffect, useState } from 'react';
 import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useAuth } from '../../src/context/AuthContext';
 import { useClaim } from '../../src/context/ClaimContext';
@@ -20,7 +20,9 @@ const COST_CENTERS = [
 export default function CreateClaimScreen() {
   const router = useRouter();
   const { currentUser } = useAuth();
-  const { addClaim, policyLimit, autoApprovalThreshold, expenseTypes, fetchExpenseTypes } = useClaim();
+  const params = useLocalSearchParams();
+  const editingClaimId = (params?.claimId as string) || '';
+  const { addClaim, policyLimit, autoApprovalThreshold, expenseTypes, fetchExpenseTypes, getClaimById } = useClaim();
 
   // If currentUser is null (e.g. during a page reload before redirecting to login), don't render to prevent crashes
   if (!currentUser) return null;
@@ -48,6 +50,10 @@ export default function CreateClaimScreen() {
   const [justification, setJustification] = useState('');
   const [attachments, setAttachments] = useState<Attachment[]>([]);
 
+  // Success Modal State
+  const [successModalVisible, setSuccessModalVisible] = useState(false);
+  const [successMessage, setSuccessMessage] = useState('');
+
   // Selection Modal state for custom picker on mobile
   const [typeModalVisible, setTypeModalVisible] = useState(false);
   const [ccModalVisible, setCcModalVisible] = useState(false);
@@ -55,6 +61,21 @@ export default function CreateClaimScreen() {
   // Duplicate Warning State
   const [duplicateWarnModal, setDuplicateWarnModal] = useState(false);
   const [pendingDraftFlag, setPendingDraftFlag] = useState(false);
+  const [existingClaimId, setExistingClaimId] = useState('');
+
+  useEffect(() => {
+    if (!editingClaimId) return;
+    const claim = getClaimById(editingClaimId);
+    if (!claim) return;
+
+    setExistingClaimId(claim.id);
+    setClaimDate(claim.claimDate);
+    setExpenseType(claim.expenseType);
+    setAmountStr(String(claim.amount));
+    setCostCenter(claim.costCenter);
+    setJustification(claim.justification);
+    setAttachments(claim.attachments || []);
+  }, [editingClaimId, getClaimById]);
 
   const parsedAmount = parseFloat(amountStr) || 0;
   const exceedsPolicyLimit = parsedAmount > policyLimit;
@@ -104,9 +125,12 @@ export default function CreateClaimScreen() {
       attachments,
     };
 
-    const result = await addClaim(claimData, isDraft, ignoreDuplicateWarn);
+    console.log('[CREATE] Submitting claim:', claimData);
+    const result = await addClaim(claimData, isDraft, ignoreDuplicateWarn, existingClaimId);
+    console.log('[CREATE] addClaim result:', result);
 
     if (!result.success) {
+      console.log('[CREATE] Submission failed:', result.warning);
       if (result.warning?.startsWith('DUPLICATE_DETECTED')) {
         setPendingDraftFlag(isDraft);
         setDuplicateWarnModal(true);
@@ -118,24 +142,13 @@ export default function CreateClaimScreen() {
     }
 
     // Success
-    Alert.alert(
-      isDraft ? 'Draft Saved' : 'Claim Submitted',
+    console.log('[CREATE] Submission successful, showing alert');
+    setSuccessMessage(
       isDraft
         ? 'Your expense claim has been saved as a draft.'
-        : `Your claim has been successfully submitted.${isAutoApprove ? ' Amount is below threshold (₹100), claim has been auto-approved!' : ''}`,
-      [
-        {
-          text: 'OK',
-          onPress: () => {
-            // Reset form and navigate
-            setAmountStr('');
-            setJustification('');
-            setAttachments([]);
-            router.replace('/(tabs)');
-          }
-        }
-      ]
+        : `Your claim has been successfully submitted.${isAutoApprove ? ' Amount is below threshold (₹100), claim has been auto-approved!' : ''}`
     );
+    setSuccessModalVisible(true);
   };
 
   return (
@@ -271,19 +284,21 @@ export default function CreateClaimScreen() {
         <Pressable style={styles.modalOverlay} onPress={() => setTypeModalVisible(false)}>
           <View style={styles.modalBox}>
             <Text style={styles.modalBoxTitle}>Select Expense Type</Text>
-            {dynamicExpenseTypes.map((type, index) => (
-              <TouchableOpacity
-                key={type}
-                style={styles.modalOption}
-                onPress={() => {
-                  setExpenseType(type);
-                  setTypeModalVisible(false);
-                }}
-              >
-                <Text style={styles.modalOptionText}>{type}</Text>
-                {expenseType === type && <Ionicons name="checkmark" size={20} color="#005A9E" />}
-              </TouchableOpacity>
-            ))}
+            <ScrollView style={styles.modalOptionList} nestedScrollEnabled>
+              {dynamicExpenseTypes.map((type, index) => (
+                <TouchableOpacity
+                  key={type}
+                  style={styles.modalOption}
+                  onPress={() => {
+                    setExpenseType(type);
+                    setTypeModalVisible(false);
+                  }}
+                >
+                  <Text style={styles.modalOptionText}>{type}</Text>
+                  {expenseType === type && <Ionicons name="checkmark" size={20} color="#005A9E" />}
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
           </View>
         </Pressable>
       </Modal>
@@ -293,19 +308,21 @@ export default function CreateClaimScreen() {
         <Pressable style={styles.modalOverlay} onPress={() => setCcModalVisible(false)}>
           <View style={styles.modalBox}>
             <Text style={styles.modalBoxTitle}>Select Cost Center</Text>
-            {COST_CENTERS.map(item => (
-              <TouchableOpacity
-                key={item}
-                style={styles.modalOption}
-                onPress={() => {
-                  setCostCenter(item);
-                  setCcModalVisible(false);
-                }}
-              >
-                <Text style={styles.modalOptionText}>{item}</Text>
-                {costCenter === item && <Ionicons name="checkmark" size={20} color="#005A9E" />}
-              </TouchableOpacity>
-            ))}
+            <ScrollView style={styles.modalOptionList} nestedScrollEnabled>
+              {COST_CENTERS.map(item => (
+                <TouchableOpacity
+                  key={item}
+                  style={styles.modalOption}
+                  onPress={() => {
+                    setCostCenter(item);
+                    setCcModalVisible(false);
+                  }}
+                >
+                  <Text style={styles.modalOptionText}>{item}</Text>
+                  {costCenter === item && <Ionicons name="checkmark" size={20} color="#005A9E" />}
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
           </View>
         </Pressable>
       </Modal>
@@ -337,6 +354,36 @@ export default function CreateClaimScreen() {
                 <Text style={styles.proceedModalBtnText}>Continue Submission</Text>
               </TouchableOpacity>
             </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Success Modal */}
+      <Modal visible={successModalVisible} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={styles.successModalBox}>
+            <View style={styles.successModalIcon}>
+              <Ionicons name="checkmark-circle" size={60} color="#10B981" />
+            </View>
+            <Text style={styles.successModalTitle}>
+              {successMessage.includes('draft') ? 'Draft Saved' : 'Claim Submitted'}
+            </Text>
+            <Text style={styles.successModalDesc}>{successMessage}</Text>
+
+            <TouchableOpacity
+              style={styles.successModalBtn}
+              onPress={() => {
+                console.log('[CREATE] Success modal dismissed, redirecting to dashboard');
+                setSuccessModalVisible(false);
+                // Reset form and navigate
+                setAmountStr('');
+                setJustification('');
+                setAttachments([]);
+                router.replace('/(tabs)');
+              }}
+            >
+              <Text style={styles.successModalBtnText}>Go to Dashboard</Text>
+            </TouchableOpacity>
           </View>
         </View>
       </Modal>
@@ -560,6 +607,7 @@ const styles = StyleSheet.create({
   },
   modalBox: {
     width: '100%',
+    maxHeight: '80%',
     backgroundColor: '#FFFFFF',
     borderRadius: 16,
     padding: 20,
@@ -569,6 +617,9 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#0F172A',
     marginBottom: 16,
+  },
+  modalOptionList: {
+    maxHeight: 320,
   },
   modalOption: {
     flexDirection: 'row',
@@ -644,6 +695,48 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   proceedModalBtnText: {
+    fontWeight: '700',
+    color: '#FFFFFF',
+    fontSize: 14,
+  },
+  successModalBox: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 32,
+    alignItems: 'center',
+    width: '85%',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.15,
+    shadowRadius: 12,
+    elevation: 10,
+  },
+  successModalIcon: {
+    marginBottom: 16,
+  },
+  successModalTitle: {
+    fontSize: 22,
+    fontWeight: '700',
+    color: '#10B981',
+    marginBottom: 12,
+    textAlign: 'center',
+  },
+  successModalDesc: {
+    fontSize: 14,
+    color: '#64748B',
+    textAlign: 'center',
+    marginBottom: 24,
+    lineHeight: 20,
+  },
+  successModalBtn: {
+    backgroundColor: '#10B981',
+    paddingVertical: 14,
+    paddingHorizontal: 32,
+    borderRadius: 10,
+    width: '100%',
+    alignItems: 'center',
+  },
+  successModalBtnText: {
     fontWeight: '700',
     color: '#FFFFFF',
     fontSize: 14,

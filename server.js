@@ -51,6 +51,66 @@ client.interceptors.request.use(request => {
     return request;
 });
 
+const ENABLE_ROLE_AUTO_DETECTION = true;
+const DEFAULT_ROLE = 'employee';
+
+const normalizeRole = (role) => {
+    const normalized = (role || '').toString().toLowerCase();
+    return normalized === 'manager' || normalized === 'finance' || normalized === 'employee'
+        ? normalized
+        : DEFAULT_ROLE;
+};
+
+const mapSapRole = (rawRole) => {
+    if (!rawRole) return null;
+    const role = rawRole.toString().trim().toUpperCase();
+    if (role === 'M' || role === 'MANAGER') return 'manager';
+    if (role === 'F' || role === 'FINANCE') return 'finance';
+    if (role === 'E' || role === 'EMPLOYEE') return 'employee';
+    return null;
+};
+
+const encodeODataFilter = (filter) => encodeURIComponent(filter).replace(/%20/g, '%20');
+
+const detectUserRole = async (loginId) => {
+    if (!ENABLE_ROLE_AUTO_DETECTION) {
+        return DEFAULT_ROLE;
+    }
+
+    const sanitizedLoginId = (loginId || '').toString().trim().replace(/\D/g, '').padStart(8, '0');
+    const entityCandidates = ['ZEXP_MASTERSet', 'ZEXP_MASTER', 'Zexp_MasterSet', 'Zexp_Master'];
+    const filterCandidates = [
+        `PERNR_D eq '${sanitizedLoginId}' or L1 eq '${sanitizedLoginId}' or L2 eq '${sanitizedLoginId}'`,
+        `PERNR_D eq '${sanitizedLoginId}' or ManagerL1 eq '${sanitizedLoginId}' or ManagerL2 eq '${sanitizedLoginId}'`,
+        `PERNR eq '${sanitizedLoginId}' or L1 eq '${sanitizedLoginId}' or L2 eq '${sanitizedLoginId}'`
+    ];
+
+    for (const entityName of entityCandidates) {
+        for (const filter of filterCandidates) {
+            const url = `${SAP_BASE_URL}/${entityName}?$format=json&$filter=${encodeODataFilter(filter)}`;
+            try {
+                const response = await client.get(url, { timeout: 8000 });
+                const results = response?.data?.d?.results || response?.data?.results || [];
+
+                const count = Array.isArray(results) ? results.length : (results ? Object.keys(results).length : 0);
+                console.log(`[ROLE-DETECT] ${entityName} filter="${filter}" count=${count}`);
+
+                if (Array.isArray(results) && results.length > 0) {
+                    return 'manager';
+                }
+
+                if (results && typeof results === 'object' && Object.keys(results).length > 0) {
+                    return 'manager';
+                }
+            } catch (error) {
+                console.log(`[ROLE-DETECT] failed entity=${entityName} filter="${filter}"`, error?.response?.status || error?.message);
+            }
+        }
+    }
+
+    return DEFAULT_ROLE;
+};
+
 // --- Routes ---
 
 // Example GET Route
@@ -65,6 +125,7 @@ app.get('/api/get-data', async (req, res) => {
         // We append the query manually because Axios encodes spaces as '+' which breaks SAP OData $filter
         const url = `${SAP_BASE_URL}/ClaimHeaderSet?$filter=LoginId%20eq%20'${loginId}'&$format=json`;
         const response = await client.get(url);
+
 
         res.json(response.data);
     } catch (error) {
@@ -90,14 +151,35 @@ app.get('/api/get-expense-types', async (req, res) => {
     }
 });
 
+app.get('/api/claim-header/:id', async (req, res) => {
+    try {
+        const claimId = req.params.id;
+        const expand = req.query.expand || 'CLAIMNAV';
+
+        jar.removeAllCookiesSync();
+
+        const url = `${SAP_BASE_URL}/ClaimHeaderSet('${claimId}')?$format=json&$expand=${encodeURIComponent(expand)}`;
+        const response = await client.get(url);
+
+        res.json(response.data);
+    } catch (error) {
+        console.error('Error in GET /api/claim-header/:id:', error?.response?.data || error.message);
+        const status = error?.response?.status || 500;
+        res.status(status).json({ error: 'Failed to fetch claim header from SAP' });
+    }
+});
+
 // Call SAP LoginSet to generate/send OTP using GET_ENTITY
 app.get('/api/send-otp', async (req, res) => {
     try {
         // Now getting loginId from frontend
-        const loginId = req.query.loginId || req.query.empId;
-        if (!loginId) {
-            return res.status(400).json({ error: 'loginId is required' });
+        const rawLoginId = (req.query.loginId || req.query.empId || '').toString();
+        const sanitizedLoginId = rawLoginId.replace(/\D/g, '');
+        if (!sanitizedLoginId || sanitizedLoginId.length > 8) {
+            return res.status(400).json({ error: 'Invalid Employee ID' });
         }
+
+        const loginId = sanitizedLoginId.padStart(8, '0');
 
         // Calling LoginSet using explicit LoginId key to perfectly match the ABAP property
         const response = await client.get(`${SAP_BASE_URL}/LoginSet(LoginId='${loginId}')`, {
@@ -106,9 +188,31 @@ app.get('/api/send-otp', async (req, res) => {
             }
         });
 
+        const sapResponse = response.data?.d || response.data || {};
+        const sapErrorType = (sapResponse.Type || sapResponse.type || '').toString().toUpperCase();
+        const sapMessage = sapResponse.Message || sapResponse.message || 'Unable to send OTP';
+        const sapEmail = (sapResponse.Email || sapResponse.email || '').toString().trim();
+
+        if (sapErrorType === 'E') {
+            return res.status(400).json({ error: sapMessage, sapResponse });
+        }
+
+        if (!sapResponse.LoginId && !sapResponse.loginId) {
+            return res.status(404).json({ error: 'Employee ID not found' });
+        }
+
+        if (!sapEmail) {
+            return res.status(400).json({ error: 'Employee ID is not registered for email OTP' , sapResponse });
+        }
+
         res.json(response.data);
     } catch (error) {
         console.error('Error in GET /api/send-otp:', error?.response?.data || error.message);
+
+        if (error?.response?.status === 404) {
+            return res.status(404).json({ error: 'Employee ID not found' });
+        }
+
         res.status(500).json({ error: 'Failed to send OTP via SAP LoginSet' });
     }
 });
@@ -140,7 +244,31 @@ app.post('/api/verify-otp', async (req, res) => {
             }
         });
 
-        res.json(response.data);
+        const sapResponse = response.data?.d || response.data || {};
+        const sapRole = mapSapRole(sapResponse.Role || sapResponse.role);
+        const autoRole = normalizeRole(await detectUserRole(loginId));
+        const detectedRole = sapRole || autoRole;
+
+        console.log(`[AUTH] SAP role for ${loginId}: ${sapResponse.Role || sapResponse.role}`);
+        console.log(`[AUTH] Detected role for ${loginId}: ${detectedRole}`);
+
+        const sapErrorType = (sapResponse.Type || sapResponse.type || '').toString().toUpperCase();
+        const sapMessage = sapResponse.Message || sapResponse.message || '';
+
+        if (sapErrorType === 'E') {
+            return res.status(401).json({
+                error: sapMessage || 'Invalid OTP',
+                role: detectedRole,
+                roleSource: sapRole ? 'sap' : (ENABLE_ROLE_AUTO_DETECTION ? 'auto-detect' : 'fallback'),
+                sapResponse,
+            });
+        }
+
+        res.json({
+            ...sapResponse,
+            role: detectedRole,
+            roleSource: sapRole ? 'sap' : (ENABLE_ROLE_AUTO_DETECTION ? 'auto-detect' : 'fallback')
+        });
     } catch (error) {
         console.error('Error in POST /api/verify-otp:', error?.response?.data || error.message);
         res.status(500).json({ error: 'Failed to verify OTP in SAP' });
@@ -149,6 +277,7 @@ app.post('/api/verify-otp', async (req, res) => {
 
 // Example POST Route (Now accepting multipart/form-data)
 app.post('/api/submit', upload.any(), async (req, res) => {
+    console.log('\n=== [SUBMIT] NEW CLAIM SUBMISSION RECEIVED ===\n');
     try {
         // 1. Make a GET request to fetch the CSRF Token and initialize the session
         const csrfResponse = await client.get(`${SAP_BASE_URL}`, {
@@ -197,7 +326,35 @@ app.post('/api/submit', upload.any(), async (req, res) => {
             }
         });
 
-        res.json(response.data);
+        // 5. Extract ClaimId from the SAP response (handle OData wrapper)
+        console.log('[SUBMIT] Full SAP Response:', JSON.stringify(response.data, null, 2));
+        
+        // SAP wraps response in "d" property for OData format
+        const sapResponse = response.data.d || response.data;
+        
+        // Try multiple possible property names for the ClaimId
+        const claimId = sapResponse.ClaimId 
+                     || sapResponse.ClaimID 
+                     || sapResponse['ClaimId']
+                     || sapResponse.id;
+        
+        console.log('[SUBMIT] Extracted ClaimId:', claimId);
+        console.log('[SUBMIT] sapResponse keys:', Object.keys(sapResponse));
+        console.log('[SUBMIT] response.data.d:', response.data.d ? 'EXISTS' : 'MISSING');
+        console.log('[SUBMIT] response.data.d.ClaimId:', response.data.d?.ClaimId);
+
+        if (!claimId) {
+            console.error('[SUBMIT] ERROR: ClaimId not found in response!');
+            console.error('[SUBMIT] Full sapResponse:', JSON.stringify(sapResponse, null, 2));
+            return res.status(500).json({ error: 'Failed to extract ClaimId from SAP response' });
+        }
+
+        // Return a consistent response format with the ClaimId
+        res.json({
+            ClaimId: claimId,
+            Status: sapResponse.Status,
+            Message: 'Claim submitted successfully'
+        });
     } catch (error) {
         console.error('\n--- SAP ERROR ---');
         console.error(error?.response?.data?.error?.message?.value || error?.response?.data || error.message);

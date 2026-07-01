@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, TextInput, ScrollView, TouchableOpacity, Alert, Modal, Pressable } from 'react-native';
-import { useRouter } from 'expo-router';
-import { useClaim } from '../../src/context/ClaimContext';
 import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
+import React, { useState } from 'react';
+import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { useClaim } from '../../src/context/ClaimContext';
 import { ExpenseClaim } from '../../src/types';
 
 const EXPENSE_TYPES = ['All', 'Travel & Accommodation', 'Meals & Per Diem', 'Client Entertainment', 'Office Supplies', 'Hardware Reimbursement', 'Software Subscriptions'];
@@ -15,11 +15,37 @@ export default function MyClaimsScreen() {
   // Search and Filter State
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedExpenseType, setSelectedExpenseType] = useState('All');
-  const [selectedStatus, setSelectedStatus] = useState('All');
+  const getInitialStatus = () => {
+    try {
+      if (typeof window !== 'undefined' && window.location && window.location.search) {
+        const sp = new URLSearchParams(window.location.search);
+        const s = sp.get('status');
+        return s || 'All';
+      }
+    } catch (e) {}
+    return 'All';
+  };
+
+  const [selectedStatus, setSelectedStatus] = useState(getInitialStatus);
   
   // Modal states for filters on mobile
   const [typeFilterModal, setTypeFilterModal] = useState(false);
   const [statusFilterModal, setStatusFilterModal] = useState(false);
+
+  // Update selected status if the URL search changes (web)
+  React.useEffect(() => {
+    const onChange = () => setSelectedStatus(getInitialStatus());
+    if (typeof window !== 'undefined') {
+      window.addEventListener('popstate', onChange);
+      window.addEventListener('pushstate' as any, onChange);
+    }
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('popstate', onChange);
+        window.removeEventListener('pushstate' as any, onChange);
+      }
+    };
+  }, []);
 
   const filteredClaims = filterClaims('employee', searchQuery, selectedExpenseType, selectedStatus);
 
